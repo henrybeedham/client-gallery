@@ -167,6 +167,7 @@ export const actions: Actions = {
 
 		const validTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 		const maxSize = 50 * 1024 * 1024; // 50MB
+		const PROCESSING_CONCURRENCY = 3;
 
 		let uploaded = 0;
 		let firstPhotoId: number | null = null;
@@ -174,17 +175,25 @@ export const actions: Actions = {
 		// Cache for tag IDs to avoid repeated lookups when uploading
 		const tagCache = new Map<string, number>();
 
-		for (const file of files) {
-			if (!validTypes.includes(file.type)) {
-				continue;
-			}
-			if (file.size > maxSize) {
-				continue;
-			}
+		const validFiles = files.filter((file) => validTypes.includes(file.type) && file.size <= maxSize);
 
-			try {
-				const buffer = Buffer.from(await file.arrayBuffer());
-				const processed = await processAndSaveImage(buffer, file.name, album.slug);
+		for (let i = 0; i < validFiles.length; i += PROCESSING_CONCURRENCY) {
+			const processingBatch = validFiles.slice(i, i + PROCESSING_CONCURRENCY);
+			const results = await Promise.allSettled(
+				processingBatch.map(async (file) => {
+					const buffer = Buffer.from(await file.arrayBuffer());
+					const processed = await processAndSaveImage(buffer, file.name, album.slug);
+					return { file, processed };
+				})
+			);
+
+			for (const result of results) {
+				if (result.status === 'rejected') {
+					console.error('Failed to process image:', result.reason);
+					continue;
+				}
+
+				const { file, processed } = result.value;
 				const photoId = createPhoto(
 					albumId,
 					processed.filename,
@@ -220,8 +229,6 @@ export const actions: Actions = {
 					firstPhotoId = photoId;
 				}
 				uploaded++;
-			} catch (e) {
-				console.error('Failed to process image:', e);
 			}
 		}
 

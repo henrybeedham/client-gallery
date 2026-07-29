@@ -3,10 +3,6 @@ import { getPhotosByIds } from '$lib/server/db';
 import { getImagePath } from '$lib/server/storage';
 import { error } from '@sveltejs/kit';
 import archiver from 'archiver';
-import { createReadStream, statSync, existsSync } from 'fs';
-
-// Default file size estimate (7MB) when actual size is unknown
-const DEFAULT_FILE_SIZE_ESTIMATE = 7000000;
 
 export const GET: RequestHandler = async ({ url, params }) => {
 	const idsParam = url.searchParams.get('ids');
@@ -33,21 +29,10 @@ export const GET: RequestHandler = async ({ url, params }) => {
 		throw error(404, 'No photos found');
 	}
 
-	// Calculate estimated total size from original files for progress estimation
-	let estimatedTotalSize = 0;
-	for (const photo of photos) {
-		const filePath = getImagePath(photo.filename, 'original', albumSlug);
-		try {
-			const stats = statSync(filePath);
-			estimatedTotalSize += stats.size;
-		} catch {
-			// If file stats fail, use stored file_size or default
-			estimatedTotalSize += photo.file_size || DEFAULT_FILE_SIZE_ESTIMATE;
-		}
-	}
+	const estimatedTotalSize = photos.reduce((sum, photo) => sum + (photo.file_size || 0), 0);
 
-	// Create a zip stream
-	const archive = archiver('zip', { zlib: { level: 5 } });
+	// Create a zip stream (store mode avoids expensive recompression for already-compressed image formats)
+	const archive = archiver('zip', { store: true });
 
 	// Track if the stream has been cancelled to prevent enqueueing after close
 	let isCancelled = false;
@@ -88,12 +73,19 @@ export const GET: RequestHandler = async ({ url, params }) => {
 				}
 			});
 
-			// Add photos to archive, skipping any files that don't exist
+			archive.on('warning', (err) => {
+				if ((err as NodeJS.ErrnoException).code !== 'ENOENT' && !isCancelled) {
+					try {
+						controller.error(err);
+					} catch (e) {
+						console.log('Warning reporting failed (stream may be cancelled):', e);
+					}
+				}
+			});
+
 			for (const photo of photos) {
 				const filePath = getImagePath(photo.filename, 'original', albumSlug);
-				if (existsSync(filePath)) {
-					archive.append(createReadStream(filePath), { name: photo.original_filename });
-				}
+				archive.file(filePath, { name: photo.original_filename });
 			}
 
 			// Finalize the archive

@@ -23,10 +23,8 @@
 	let isSelecting = $state(false);
 	let lightboxIndex: number | null = $state(null);
 	let isDownloading = $state(false);
-	let downloadProgress = $state(0);
 	let passwordInput = $state('');
 	let lastSelectedIndex: number | null = $state(null);
-	let downloadAbortController: AbortController | null = null;
 	let isNavigating = $state(false);
 
 	// Lazy loading state - use $derived to reset when data changes (e.g., tag filter changes)
@@ -235,14 +233,6 @@
 		if (!loadMoreTrigger) {
 			return () => {
 				window.removeEventListener('resize', handleResize);
-				// Cancel any ongoing downloads when component unmounts
-				if (downloadAbortController && !downloadAbortController.signal.aborted) {
-					try {
-						downloadAbortController.abort();
-					} catch (e) {
-						console.log('Error aborting download on unmount:', e);
-					}
-				}
 			};
 		}
 
@@ -258,18 +248,10 @@
 		observer.observe(loadMoreTrigger);
 
 		return () => {
-			observer.disconnect();
-			window.removeEventListener('resize', handleResize);
-			// Cancel any ongoing downloads when component unmounts
-			if (downloadAbortController && !downloadAbortController.signal.aborted) {
-				try {
-					downloadAbortController.abort();
-				} catch (e) {
-					console.log('Error aborting download on unmount:', e);
-				}
-			}
-		};
-	});
+				observer.disconnect();
+				window.removeEventListener('resize', handleResize);
+			};
+		});
 
 	async function loadMorePhotos() {
 		if (isLoadingMore || !hasMore) return;
@@ -360,115 +342,52 @@
 		}
 	}
 
-	async function downloadWithProgress(
+	function startDownload(
 		url: string,
-		filename: string,
 		trackAlbumDownload = false,
 		trackPhotoIds: number[] = []
 	) {
-		// Cancel any existing download - only abort if not already aborted
-		if (downloadAbortController && !downloadAbortController.signal.aborted) {
-			try {
-				downloadAbortController.abort();
-			} catch (e) {
-				console.log('Error aborting previous download:', e);
-			}
-		}
-
-		// Create new AbortController for this download
-		downloadAbortController = new AbortController();
-		const signal = downloadAbortController.signal;
-
+		if (isDownloading) return;
 		isDownloading = true;
-		downloadProgress = 0;
 		try {
 			// Track download analytics
 			if (trackAlbumDownload) {
-				fetch(`/api/download/track/${data.album.id}`, { method: 'POST' }).catch((e) =>
+				fetch(`/api/download/track/${data.album.id}`, { method: 'POST', keepalive: true }).catch((e) =>
 					console.warn('Analytics tracking failed:', e)
 				);
 			}
 			// Track individual photo downloads
 			for (const photoId of trackPhotoIds) {
-				fetch(`/api/download/track-photo/${data.album.id}/${photoId}`, { method: 'POST' }).catch(
-					(e) => console.warn('Analytics tracking failed:', e)
-				);
+				fetch(`/api/download/track-photo/${data.album.id}/${photoId}`, {
+					method: 'POST',
+					keepalive: true
+				}).catch((e) => console.warn('Analytics tracking failed:', e));
 			}
-
-			const response = await fetch(url, { signal });
-			if (!response.ok) throw new Error('Download failed');
-
-			// Try Content-Length first, then fall back to X-Estimated-Size for streaming responses
-			const contentLength = response.headers.get('Content-Length');
-			const estimatedSize = response.headers.get('X-Estimated-Size');
-			const total = contentLength
-				? parseInt(contentLength, 10)
-				: estimatedSize
-					? parseInt(estimatedSize, 10)
-					: 0;
-
-			let blob: Blob;
-			if (total && response.body) {
-				const reader = response.body.getReader();
-				const chunks: BlobPart[] = [];
-				let received = 0;
-
-				while (true) {
-					const { done, value } = await reader.read();
-					if (done) break;
-					chunks.push(value);
-					received += value.length;
-					// Cap progress at 99% until complete to handle size estimation differences
-					downloadProgress = Math.min(99, Math.round((received / total) * 100));
-				}
-				// Set to 100% when done
-				downloadProgress = 100;
-
-				blob = new Blob(chunks, { type: 'application/zip' });
-			} else {
-				blob = await response.blob();
-			}
-
-			const blobUrl = window.URL.createObjectURL(blob);
 			const a = document.createElement('a');
-			a.href = blobUrl;
-			a.download = filename;
+			a.href = url;
+			a.rel = 'noopener';
+			a.style.display = 'none';
 			document.body.appendChild(a);
 			a.click();
-			window.URL.revokeObjectURL(blobUrl);
 			document.body.removeChild(a);
 		} catch (e) {
-			// Don't show error if the download was aborted intentionally
-			if (e instanceof Error && e.name === 'AbortError') {
-				console.log('Download cancelled');
-			} else {
-				console.error('Download failed:', e);
-				alert('Download failed. Please try again.');
-			}
+			console.error('Download failed:', e);
+			alert('Download failed. Please try again.');
 		} finally {
-			isDownloading = false;
-			downloadProgress = 0;
-			downloadAbortController = null;
+			window.setTimeout(() => {
+				isDownloading = false;
+			}, 1200);
 		}
 	}
 
-	async function downloadAlbum() {
-		await downloadWithProgress(
-			`/api/download/album/${data.album.id}`,
-			`${data.album.slug}.zip`,
-			true
-		);
+	function downloadAlbum() {
+		startDownload(`/api/download/album/${data.album.id}`, true);
 	}
 
-	async function downloadSelected() {
+	function downloadSelected() {
 		if (selectedPhotos.size === 0) return;
 		const ids = Array.from(selectedPhotos);
-		await downloadWithProgress(
-			`/api/download/photos/${data.album.slug}?ids=${ids.join(',')}`,
-			`${data.album.slug}-selected.zip`,
-			false,
-			ids
-		);
+		startDownload(`/api/download/photos/${data.album.slug}?ids=${ids.join(',')}`, false, ids);
 	}
 
 	function openLightbox(index: number) {
@@ -743,11 +662,7 @@
 								disabled={isDownloading}
 							>
 								{#if isDownloading}
-									<span class="relative z-10">Downloading... {downloadProgress}%</span>
-									<span
-										class="absolute left-0 top-0 bottom-0 transition-all duration-300"
-										style="width: {downloadProgress}%; background-color: color-mix(in srgb, var(--gallery-primary), black 15%);"
-									></span>
+									Starting download...
 								{:else}
 									Download ({selectedPhotos.size})
 								{/if}
@@ -760,11 +675,7 @@
 								disabled={isDownloading}
 							>
 								{#if isDownloading}
-									<span class="relative z-10">Downloading... {downloadProgress}%</span>
-									<span
-										class="absolute left-0 top-0 bottom-0 transition-all duration-300"
-										style="width: {downloadProgress}%; background-color: color-mix(in srgb, var(--gallery-primary), black 15%);"
-									></span>
+									Starting download...
 								{:else}
 									Download All
 								{/if}

@@ -134,7 +134,7 @@
 
 		const fileArray = Array.from(files);
 		const totalFiles = fileArray.length;
-		const BATCH_SIZE = 5; // Upload 5 files at a time to avoid timeout/memory issues
+		const BATCH_SIZE = 10; // Fewer requests for faster overall uploads
 
 		let uploadedCount = 0;
 		let failedCount = 0;
