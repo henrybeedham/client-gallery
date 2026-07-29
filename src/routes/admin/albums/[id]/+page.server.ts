@@ -85,9 +85,7 @@ export const actions: Actions = {
 		const showOnGalleries = data.get('showOnGalleries') === 'on';
 		const password = data.get('password')?.toString() || '';
 		const sortOrder = (data.get('sortOrder')?.toString() || 'oldest') as
-			| 'newest'
-			| 'oldest'
-			| 'random';
+			'newest' | 'oldest' | 'random';
 		const layoutStyleInput = data.get('layoutStyle')?.toString() || 'grid';
 		const layoutStyle = (layoutStyleInput === 'masonry' ? 'masonry' : 'grid') as 'grid' | 'masonry';
 		const albumDate = data.get('albumDate')?.toString() || null;
@@ -175,7 +173,9 @@ export const actions: Actions = {
 		// Cache for tag IDs to avoid repeated lookups when uploading
 		const tagCache = new Map<string, number>();
 
-		const validFiles = files.filter((file) => validTypes.includes(file.type) && file.size <= maxSize);
+		const validFiles = files.filter(
+			(file) => validTypes.includes(file.type) && file.size <= maxSize
+		);
 
 		for (let i = 0; i < validFiles.length; i += PROCESSING_CONCURRENCY) {
 			const processingBatch = validFiles.slice(i, i + PROCESSING_CONCURRENCY);

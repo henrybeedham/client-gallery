@@ -248,10 +248,10 @@
 		observer.observe(loadMoreTrigger);
 
 		return () => {
-				observer.disconnect();
-				window.removeEventListener('resize', handleResize);
-			};
-		});
+			observer.disconnect();
+			window.removeEventListener('resize', handleResize);
+		};
+	});
 
 	async function loadMorePhotos() {
 		if (isLoadingMore || !hasMore) return;
@@ -342,18 +342,14 @@
 		}
 	}
 
-	function startDownload(
-		url: string,
-		trackAlbumDownload = false,
-		trackPhotoIds: number[] = []
-	) {
+	function startDownload(url: string, trackAlbumDownload = false, trackPhotoIds: number[] = []) {
 		if (isDownloading) return;
 		isDownloading = true;
 		try {
 			// Track download analytics
 			if (trackAlbumDownload) {
-				fetch(`/api/download/track/${data.album.id}`, { method: 'POST', keepalive: true }).catch((e) =>
-					console.warn('Analytics tracking failed:', e)
+				fetch(`/api/download/track/${data.album.id}`, { method: 'POST', keepalive: true }).catch(
+					(e) => console.warn('Analytics tracking failed:', e)
 				);
 			}
 			// Track individual photo downloads
