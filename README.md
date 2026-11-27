@@ -1,3 +1,6 @@
+> [!WARNING]
+> **This project is deprecated and no longer maintained.** The repository is archived and read-only. No further updates, bug fixes, or security patches will be made. You're welcome to fork it, but use it at your own risk.
+
 <div align="center">
 
 # 📸 Client Gallery
